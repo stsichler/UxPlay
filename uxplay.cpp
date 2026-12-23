@@ -107,6 +107,7 @@ static bool audio_sync = false;
 static bool video_sync = true;
 static int64_t audio_delay_alac = 0;
 static int64_t audio_delay_aac = 0;
+static bool audio_using_screen = false;
 static bool relaunch_video = false;
 static bool reset_loop = false;
 static unsigned int open_connections= 0;
@@ -2840,8 +2841,11 @@ extern "C" void audio_process (void *cls, raop_ntp_t *ntp, audio_decode_struct *
         case 2:
             /* for progress monitor (ALAC audio only) */
             rtptime = data->rtp_time;
-            if (audio_delay_alac) {
-                data->ntp_time_remote = (uint64_t) ((int64_t) data->ntp_time_remote + audio_delay_alac);
+            {
+                int64_t audio_delay = (audio_using_screen ? audio_delay_aac : audio_delay_alac);
+                if (audio_delay) {
+                    data->ntp_time_remote = (uint64_t) ((int64_t) data->ntp_time_remote + audio_delay);
+                }
             }
             break;
         case 4:
@@ -2993,7 +2997,8 @@ extern "C" void audio_get_format (void *cls, unsigned char *ct, unsigned short *
     audio_type = type;
     
     if (use_audio) {
-      audio_renderer_start(ct);
+      audio_using_screen = *usingScreen;
+      audio_renderer_start(ct, *usingScreen);
     }
 
     if (mux_to_file) {

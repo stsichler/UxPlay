@@ -250,7 +250,22 @@ void audio_renderer_stop() {
     }
 }
 
-static void get_renderer_type(unsigned char *ct, int *id) {
+/* sets "sync" of the audiosink (the audiosink option may be several elements) */
+static void set_sink_sync(GstElement *pipeline, gboolean value) {
+    GValue item = G_VALUE_INIT;
+    GstIterator *it = gst_bin_iterate_sinks(GST_BIN(pipeline));
+    while (gst_iterator_next(it, &item) == GST_ITERATOR_OK) {
+        GObject *sink = G_OBJECT(g_value_get_object(&item));
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "sync")) {
+            g_object_set(sink, "sync", value, NULL);
+        }
+        g_value_reset(&item);
+    }
+    g_value_unset(&item);
+    gst_iterator_free(it);
+}
+
+static void get_renderer_type(unsigned char *ct, bool using_screen, int *id) {
     render_audio = FALSE;
     *id = -1;
     for (int i = 0; i < NFORMATS; i++) {
@@ -275,7 +290,11 @@ static void get_renderer_type(unsigned char *ct, int *id) {
         } else {
             logger_log(logger, LOGGER_INFO, "*** GStreamer libav plugin feature avdec_alac is missing, cannot decode ALAC audio");
         }
-        sync = async;
+        /* ALAC that belongs to a mirrored screen is synchronized like AAC-ELD */
+        sync = (using_screen ? vsync : async);
+        if (!audio_rtp) {
+            set_sink_sync(renderer_type[*id]->pipeline, sync);
+        }
         break;
     case 3:
         render_audio = TRUE;
@@ -286,9 +305,9 @@ static void get_renderer_type(unsigned char *ct, int *id) {
     }
 }
 
-void  audio_renderer_start(unsigned char *ct) {
+void  audio_renderer_start(unsigned char *ct, bool using_screen) {
     int id = -1;
-    get_renderer_type(ct, &id);
+    get_renderer_type(ct, using_screen, &id);
     if (id >= 0 && renderer) {
         if(*ct != renderer->ct) {
             gst_app_src_end_of_stream(GST_APP_SRC(renderer->appsrc));

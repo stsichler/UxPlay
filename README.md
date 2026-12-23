@@ -1343,7 +1343,8 @@ uses timestamps to synchronize audio with video on the server, with an
 optional audio delay in (decimal) milliseconds (*x* = "20.5" means
 0.0205 seconds delay: positive or negative delays less than a second are
 allowed.) It is needed on low-power systems such as Raspberry Pi without
-hardware video decoding.
+hardware video decoding. It also applies to ALAC audio if the client
+says that it belongs to the mirrored screen ("usingScreen").
 
 **-vsync no** (In Mirror mode:) this switches off timestamp-based
 audio-video synchronization, restoring the default behavior prior to
