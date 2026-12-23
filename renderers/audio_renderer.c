@@ -43,6 +43,14 @@ static gboolean sync = FALSE;
 static gboolean audio_rtp = FALSE;
 static gdouble volume_level = 1.0;
 
+/* ALAC audio of a mirrored screen: an audiosink normally plays its whole buffer (200 ms) *
+ * later than the timestamps say, the videosink only shows ~32 ms later (at 60 fps).      *
+ * Both must be the same, which needs a smaller buffer, filled in time.                   */
+#define SCREEN_AUDIO_LATENCY (32 * GST_MSECOND)
+#define SCREEN_AUDIO_BUFFER_TIME G_GINT64_CONSTANT(50000)    /* usecs */
+static gboolean screen_audio = FALSE;
+static void element_added(GstBin *pipeline, GstBin *bin, GstElement *element, gpointer data);
+
 typedef struct audio_renderer_s {
     GstElement *appsrc; 
     GstElement *pipeline;
@@ -217,6 +225,9 @@ void audio_renderer_init(logger_t *render_logger, const char* audiosink, const b
             break;
         case 1:
             caps =  gst_caps_from_string(alac_caps);
+            if (!audio_rtp) {
+                g_signal_connect(renderer_type[i]->pipeline, "deep-element-added", G_CALLBACK(element_added), NULL);
+            }
             renderer_type[i]->ct = 2;
             format[i] = "ALAC 44100/16/2";
             break;
@@ -265,6 +276,37 @@ static void set_sink_sync(GstElement *pipeline, gboolean value) {
     gst_iterator_free(it);
 }
 
+/* sets "buffer-time" of an audiosink, unless the audiosink option chose its own value */
+static void set_buffer_time(GstElement *element) {
+    GParamSpec *spec = g_object_class_find_property(G_OBJECT_GET_CLASS(element), "buffer-time");
+    if (!spec || !G_IS_PARAM_SPEC_INT64(spec) || !(spec->flags & G_PARAM_WRITABLE)) return;
+    gint64 normal = G_PARAM_SPEC_INT64(spec)->default_value;
+    gint64 now = 0;
+    g_object_get(element, "buffer-time", &now, NULL);
+    if (now == normal || now == SCREEN_AUDIO_BUFFER_TIME) {
+        g_object_set(element, "buffer-time", (screen_audio ? SCREEN_AUDIO_BUFFER_TIME : normal), NULL);
+    }
+}
+
+/* autoaudiosink adds the real audiosink only when it starts */
+static void element_added(GstBin *pipeline, GstBin *bin, GstElement *element, gpointer data) {
+    set_buffer_time(element);
+}
+
+/* plays ALAC audio in time with the mirrored screen, or (if not using_screen) normally */
+static void set_screen_audio(GstElement *pipeline, bool using_screen) {
+    GValue item = G_VALUE_INIT;
+    screen_audio = (using_screen && vsync);
+    GstIterator *it = gst_bin_iterate_recurse(GST_BIN(pipeline));
+    while (gst_iterator_next(it, &item) == GST_ITERATOR_OK) {
+        set_buffer_time(GST_ELEMENT(g_value_get_object(&item)));
+        g_value_reset(&item);
+    }
+    g_value_unset(&item);
+    gst_iterator_free(it);
+    gst_pipeline_set_latency(GST_PIPELINE(pipeline), (screen_audio ? SCREEN_AUDIO_LATENCY : GST_CLOCK_TIME_NONE));
+}
+
 static void get_renderer_type(unsigned char *ct, bool using_screen, int *id) {
     render_audio = FALSE;
     *id = -1;
@@ -294,6 +336,7 @@ static void get_renderer_type(unsigned char *ct, bool using_screen, int *id) {
         sync = (using_screen ? vsync : async);
         if (!audio_rtp) {
             set_sink_sync(renderer_type[*id]->pipeline, sync);
+            set_screen_audio(renderer_type[*id]->pipeline, using_screen);
         }
         break;
     case 3:
